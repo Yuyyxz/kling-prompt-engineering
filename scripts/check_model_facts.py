@@ -83,6 +83,29 @@ def main():
     else:
         print("[ok] prompt_translator 已标注草案状态")
 
+    # 4. 入口文档（README.md / 根 SKILL.md）与 model_facts.yaml 的 Kling 4.0 口径对齐
+    if "kling_4_0:" in facts:
+        readme = read(ROOT / "README.md")
+        if "Kling 4.0" not in readme:
+            problems.append("README.md 尚未同步 model_facts.yaml 中的 Kling 4.0")
+        else:
+            print("[ok] README.md 已同步 Kling 4.0 口径")
+
+        root_skill = read(ROOT / "SKILL.md")
+        if "Kling 4.0" not in root_skill:
+            problems.append("根 SKILL.md Model Gate 尚未同步 model_facts.yaml 中的 Kling 4.0")
+        elif "可灵最长 15s" in root_skill:
+            problems.append("根 SKILL.md Model Gate 仍残留旧口径「可灵最长 15s」（Kling 4.0 单次上限 30s）")
+        else:
+            print("[ok] 根 SKILL.md Model Gate 已同步 Kling 4.0 口径")
+
+    # 5. Anti-Slop 词表单一数据源存在性
+    anti_slop_ssot = ROOT / "data" / "anti_slop.yaml"
+    if not anti_slop_ssot.exists():
+        problems.append("data/anti_slop.yaml 缺失，Anti-Slop 词表单一数据源不存在")
+    else:
+        print("[ok] data/anti_slop.yaml 单一数据源存在")
+
     for w in warnings:
         print(f"[warn] {w}")
     for p in problems:

@@ -5,14 +5,21 @@ Usage:
     python scripts/prompt_lint.py --file prompt.txt
 """
 import argparse
+import json
 import re
 import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 # ── ANSI colors ──────────────────────────────────────────────
 RED, YEL, GRN, CYN, DIM, RST = "\033[91m", "\033[93m", "\033[92m", "\033[96m", "\033[2m", "\033[0m"
 
-# ── Slop word → replacement table (from 09-anti-slop.md) ─────
-SLOP_TABLE = {
+# ── Slop word → replacement table (fallback; SSOT: data/anti_slop.yaml) ──
+_DEFAULT_SLOP_TABLE = {
     "cinematic": "具体景别 + 镜头运动 + 光线 + 色调 (specific shot size + movement + light + tone)",
     "beautiful": "色彩、质感、构图、材质、光线行为 (color, texture, composition, material, light behavior)",
     "stunning": "可见的对比、揭示、运动或细节 (visible contrast, reveal, motion or detail)",
@@ -56,6 +63,32 @@ SLOP_TABLE = {
     "yyds": "删除 (delete)",
     "封神": "删除；质量不是请求 (delete; quality is not a request)",
 }
+
+def _load_slop_table() -> dict[str, str]:
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates = [
+        repo_root / "data" / "anti_slop.yaml",
+        Path(__file__).resolve().parent / "anti_slop.yaml",
+    ]
+    if yaml is not None:
+        for ssot in candidates:
+            if ssot.exists():
+                try:
+                    data = yaml.safe_load(ssot.read_text(encoding="utf-8")) or {}
+                    tbl = data.get("prompt_lint")
+                    if isinstance(tbl, dict) and tbl:
+                        return {str(k).lower(): str(v) for k, v in tbl.items()}
+                except Exception:
+                    pass
+    return dict(_DEFAULT_SLOP_TABLE)
+
+
+SLOP_TABLE = _load_slop_table()
+
+I2V_ANCHOR_KW = [
+    "keep ", "unchanged", "preserve", "maintain", "from the first frame",
+    "based on the reference", "保持", "不变", "一致", "首帧", "原图", "参考图",
+]
 
 # ── Keyword lists ────────────────────────────────────────────
 LIGHT_KW = [
@@ -178,6 +211,15 @@ def detect_multi_shot(text: str) -> list[str]:
     return []
 
 
+def check_timeline_syntax_consistency(text: str) -> str | None:
+    """检测是否在同一 prompt 中混用分段语法（0-3秒画面：）与行内秒级锚点（[3s]）。"""
+    has_segment = bool(re.search(r"\d+\s*[-–~到]\s*\d+\s*秒(画面|镜头)?[：:]", text))
+    has_bracket_anchor = bool(re.search(r"\[\d+(?:\.\d+)?\s*s\]", text, re.IGNORECASE))
+    if has_segment and has_bracket_anchor:
+        return "同时混用了分段语法（0-3秒画面：）与行内锚点（[Xs]），建议统一为一种格式"
+    return None
+
+
 def count_action_sentences(text: str) -> int:
     """Count action sentences. For multi-shot prompts, return max per shot."""
     action_verbs = (
@@ -221,114 +263,207 @@ def word_count(text: str) -> int:
 
 
 # ── Main lint ────────────────────────────────────────────────
-def lint(prompt: str, mode: str = "t2v") -> int:
+def evaluate_prompt(prompt: str, mode: str = "t2v") -> dict:
+    """运行所有规则并返回结构化结果字典，便于 CLI 文本打印或 --json 消费。"""
+    checks = []
     errors = warnings = infos = 0
-    mode_label = "文生图 T2I" if mode == "t2i" else "文生视频 T2V"
-    print(f"\n{CYN}{'='*60}")
-    print(f"  Prompt Lint — Anti-Slop 提示词质量检查 ({mode_label})")
-    print(f"{'='*60}{RST}\n")
 
     # 1. Slop words (ERROR)
     slops = find_slop(prompt)
     if slops:
         errors += len(slops)
-        print(f"{RED}❌ [ERROR] 空话词 Slop words detected ({len(slops)}):{RST}")
-        for w, r in slops:
-            print(f"   {RED}\"{w}\"{RST} → {DIM}{r}{RST}")
+        checks.append({
+            "rule": "anti_slop",
+            "level": "error",
+            "message": f"空话词 Slop words detected ({len(slops)})",
+            "details": [{"word": w, "replacement": r} for w, r in slops],
+        })
     else:
-        print(f"{GRN}✅ [PASS] 无空话词 No slop words{RST}")
+        checks.append({"rule": "anti_slop", "level": "pass", "message": "无空话词 No slop words"})
 
-    # 2. Missing light source (WARNING)
+    # 2. Light source (WARNING)
     if has_keyword(prompt, LIGHT_KW):
-        print(f"{GRN}✅ [PASS] 光源已声明 Light source declared{RST}")
+        checks.append({"rule": "light_source", "level": "pass", "message": "光源已声明 Light source declared"})
     else:
         warnings += 1
-        print(f"{YEL}⚠️  [WARN] 缺少光源 Missing light source{RST}")
-        print(f"   {DIM}添加具体光源：太阳/窗光/台灯/霓虹/烛光… (add a concrete light source){RST}")
+        checks.append({
+            "rule": "light_source",
+            "level": "warn",
+            "message": "缺少光源 Missing light source",
+            "hint": "添加具体光源：太阳/窗光/台灯/霓虹/烛光… (add a concrete light source)",
+        })
 
     if mode == "t2i":
-        # ── T2I 模式：图片特有检查 ──
-        # 3a. 景别/角度骨架 (WARNING)
         if has_keyword(prompt, SHOT_KW):
-            print(f"{GRN}✅ [PASS] 景别/角度已声明 Shot framing declared{RST}")
+            checks.append({"rule": "shot_framing", "level": "pass", "message": "景别/角度已声明 Shot framing declared"})
         else:
             warnings += 1
-            print(f"{YEL}⚠️  [WARN] 缺少景别/角度 Missing shot framing{RST}")
-            print(f"   {DIM}图片 prompt 基本骨架：特写/中景/远景 + 仰拍/俯拍/平视 (shot size + angle){RST}")
+            checks.append({
+                "rule": "shot_framing",
+                "level": "warn",
+                "message": "缺少景别/角度 Missing shot framing",
+                "hint": "图片 prompt 基本骨架：特写/中景/远景 + 仰拍/俯拍/平视 (shot size + angle)",
+            })
 
-        # 4a. 相机锚定 (WARNING)
         if has_keyword(prompt, CAMERA_MODEL_KW):
-            print(f"{GRN}✅ [PASS] 相机锚定已声明 Camera anchor declared{RST}")
+            checks.append({"rule": "camera_anchor", "level": "pass", "message": "相机锚定已声明 Camera anchor declared"})
         else:
             warnings += 1
-            print(f"{YEL}⚠️  [WARN] 缺少相机锚定 Missing camera anchor{RST}")
-            print(f"   {DIM}真实相机型号比\"电影感\"有效 10 倍：Sony Venice + 85mm f/1.2 (real camera model){RST}")
+            checks.append({
+                "rule": "camera_anchor",
+                "level": "warn",
+                "message": "缺少相机锚定 Missing camera anchor",
+                "hint": "真实相机型号比\"电影感\"有效 10 倍：Sony Venice + 85mm f/1.2 (real camera model)",
+            })
 
-        # 5a. 负面提示词 (INFO)
         if has_keyword(prompt, ["negative", "负面", "避免", "不要"]):
-            print(f"{GRN}✅ [PASS] 负面提示词已考虑 Negative prompt considered{RST}")
+            checks.append({"rule": "negative_prompt", "level": "pass", "message": "负面提示词已考虑 Negative prompt considered"})
         else:
             infos += 1
-            print(f"{CYN}ℹ️  [INFO] 未提及负面提示词 Negative prompt not mentioned{RST}")
-            print(f"   {DIM}写实人像建议加负面：塑料感/畸变/多余手指 (plastic skin, distortion){RST}")
+            checks.append({
+                "rule": "negative_prompt",
+                "level": "info",
+                "message": "未提及负面提示词 Negative prompt not mentioned",
+                "hint": "写实人像建议加负面：塑料感/畸变/多余手指 (plastic skin, distortion)",
+            })
     else:
-        # ── T2V 模式：视频特有检查 ──
-        # 3. Missing camera movement (WARNING)
+        # 视频模式（t2v / i2v）
+        if mode == "i2v":
+            if has_keyword(prompt, I2V_ANCHOR_KW):
+                checks.append({"rule": "i2v_anchor", "level": "pass", "message": "I2V 首帧/主体保护句已声明 I2V anchor declared"})
+            else:
+                warnings += 1
+                checks.append({
+                    "rule": "i2v_anchor",
+                    "level": "warn",
+                    "message": "I2V 缺少首帧保护句 Missing I2V anchor",
+                    "hint": "I2V 开头建议声明「保持[主体/服装/构图]与首帧一致」或 Keep X unchanged",
+                })
+
         if has_keyword(prompt, CAMERA_KW):
-            print(f"{GRN}✅ [PASS] 镜头运动已声明 Camera movement declared{RST}")
+            checks.append({"rule": "camera_motion", "level": "pass", "message": "镜头运动已声明 Camera movement declared"})
         else:
             warnings += 1
-            print(f"{YEL}⚠️  [WARN] 缺少镜头运动 Missing camera movement{RST}")
-            print(f"   {DIM}添加镜头运动：推进/环绕/固定/手持… (add camera motion or 'static/锁定'){RST}")
+            checks.append({
+                "rule": "camera_motion",
+                "level": "warn",
+                "message": "缺少镜头运动 Missing camera movement",
+                "hint": "添加镜头运动：推进/环绕/固定/手持… (add camera motion or 'static/锁定')",
+            })
 
-        # 4. Missing sound (WARNING)
         if has_keyword(prompt, SOUND_KW):
-            print(f"{GRN}✅ [PASS] 声音已声明 Sound declared{RST}")
+            checks.append({"rule": "sound_design", "level": "pass", "message": "声音已声明 Sound declared"})
         else:
             warnings += 1
-            print(f"{YEL}⚠️  [WARN] 缺少声音设计 Missing sound design{RST}")
-            print(f"   {DIM}添加声音：环境音/音效/配乐/静默… (add sound: ambient/SFX/music/silence){RST}")
+            checks.append({
+                "rule": "sound_design",
+                "level": "warn",
+                "message": "缺少声音设计 Missing sound design",
+                "hint": "添加声音：环境音/音效/配乐/静默… (add sound: ambient/SFX/music/silence)",
+            })
 
-        # 6. Too many actions (WARNING)
         actions = count_action_sentences(prompt)
         if actions > 3:
             warnings += 1
-            print(f"{YEL}⚠️  [WARN] 动作过多 Too many actions ({actions} sentences){RST}")
-            print(f"   {DIM}一镜一拍：一个镜头 = 一个节拍 = 一个变化 (one shot = one beat = one change){RST}")
+            checks.append({
+                "rule": "action_density",
+                "level": "warn",
+                "message": f"动作过多 Too many actions ({actions} sentences)",
+                "hint": "一镜一拍：一个镜头 = 一个节拍 = 一个变化 (one shot = one beat = one change)",
+            })
         else:
-            print(f"{GRN}✅ [PASS] 动作密度合理 Action density OK ({actions} action sentences){RST}")
+            checks.append({
+                "rule": "action_density",
+                "level": "pass",
+                "message": f"动作密度合理 Action density OK ({actions} action sentences)",
+            })
 
-    # 5. Negation outside constraints (WARNING)
+        tl_issue = check_timeline_syntax_consistency(prompt)
+        if tl_issue:
+            warnings += 1
+            checks.append({
+                "rule": "timeline_syntax",
+                "level": "warn",
+                "message": f"时间轴语法混用: {tl_issue}",
+                "hint": "统一使用「0-3秒画面：」分段格式或单镜「[Xs]」锚点",
+            })
+
+    # Negation outside constraints (WARNING)
     negs = find_negations_outside_constraints(prompt)
     if negs:
         warnings += len(negs)
-        print(f"{YEL}⚠️  [WARN] 否定词在约束区外 Negation outside constraints ({len(negs)}):{RST}")
-        for n in negs:
-            print(f"   {YEL}\"{n}\"{RST} → {DIM}否定会召唤概念；描述存在的东西 (negation summons the concept; describe what IS there){RST}")
+        checks.append({
+            "rule": "negation_zone",
+            "level": "warn",
+            "message": f"否定词在约束区外 Negation outside constraints ({len(negs)})",
+            "details": [{"negation": n, "hint": "否定会召唤概念；移至约束槽或正面描述"} for n in negs],
+        })
     else:
-        print(f"{GRN}✅ [PASS] 否定词使用正确 Negation usage OK{RST}")
+        checks.append({"rule": "negation_zone", "level": "pass", "message": "否定词使用正确 Negation usage OK"})
 
-    # 7. Prompt length (INFO)
+    # Prompt length (INFO)
     wc = word_count(prompt)
-    if mode == "t2i":
-        limit = 150
-        opt = "80-150 词（中文 120-200 字）"
-    else:
-        limit = 150
-        opt = "≤150 词；单片段建议拆分"
+    limit = 150
+    opt = "80-150 词（中文 120-200 字）" if mode == "t2i" else "≤150 词；单片段建议拆分"
     if wc > limit:
         infos += 1
-        print(f"{CYN}ℹ️  [INFO] 提示词较长 Prompt length: {wc} words (>{limit}){RST}")
-        print(f"   {DIM}{opt}{RST}")
+        checks.append({
+            "rule": "prompt_length",
+            "level": "info",
+            "message": f"提示词较长 Prompt length: {wc} words (>{limit})",
+            "hint": opt,
+        })
     else:
-        print(f"{GRN}✅ [PASS] 提示词长度 Prompt length: {wc} words{RST}")
+        checks.append({"rule": "prompt_length", "level": "pass", "message": f"提示词长度 Prompt length: {wc} words"})
 
-    # ── Summary ──────────────────────────────────────────────
-    total = errors + warnings + infos
     score = max(0, 100 - errors * 15 - warnings * 5 - infos * 1)
+    return {
+        "mode": mode,
+        "score": score,
+        "errors": errors,
+        "warnings": warnings,
+        "infos": infos,
+        "word_count": wc,
+        "passed": errors == 0,
+        "checks": checks,
+    }
+
+
+def lint(prompt: str, mode: str = "t2v", as_json: bool = False) -> int:
+    result = evaluate_prompt(prompt, mode=mode)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["passed"] else 1
+
+    mode_labels = {"t2i": "文生图 T2I", "i2v": "图生视频 I2V", "t2v": "文生视频 T2V"}
+    mode_label = mode_labels.get(mode, mode)
+    print(f"\n{CYN}{'='*60}")
+    print(f"  Prompt Lint — Anti-Slop 提示词质量检查 ({mode_label})")
+    print(f"{'='*60}{RST}\n")
+
+    for c in result["checks"]:
+        lvl = c["level"]
+        if lvl == "pass":
+            print(f"{GRN}✅ [PASS] {c['message']}{RST}")
+        elif lvl == "error":
+            print(f"{RED}❌ [ERROR] {c['message']}:{RST}")
+            for d in c.get("details", []):
+                print(f"   {RED}\"{d['word']}\"{RST} → {DIM}{d['replacement']}{RST}")
+        elif lvl == "warn":
+            print(f"{YEL}⚠️  [WARN] {c['message']}{RST}")
+            if c.get("hint"):
+                print(f"   {DIM}{c['hint']}{RST}")
+            for d in c.get("details", []):
+                print(f"   {YEL}\"{d['negation']}\"{RST} → {DIM}{d['hint']}{RST}")
+        elif lvl == "info":
+            print(f"{CYN}ℹ️  [INFO] {c['message']}{RST}")
+            if c.get("hint"):
+                print(f"   {DIM}{c['hint']}{RST}")
+
+    score = result["score"]
     print(f"\n{CYN}{'─'*60}")
     print(f"  评分 Score: {score}/100")
-    print(f"  ❌ Errors: {errors}  ⚠️  Warnings: {warnings}  ℹ️  Info: {infos}")
+    print(f"  ❌ Errors: {result['errors']}  ⚠️  Warnings: {result['warnings']}  ℹ️  Info: {result['infos']}")
     if score >= 90:
         print(f"  {GRN}优秀 Excellent — 可直接使用 ready to use{RST}")
     elif score >= 70:
@@ -337,7 +472,7 @@ def lint(prompt: str, mode: str = "t2v") -> int:
         print(f"  {RED}需改进 Needs work — 请修复错误 fix errors before generating{RST}")
     print(f"{'─'*60}{RST}\n")
 
-    return 1 if errors > 0 else 0
+    return 0 if result["passed"] else 1
 
 
 # ── CLI ──────────────────────────────────────────────────────
@@ -348,8 +483,12 @@ def main():
     parser.add_argument("prompt", nargs="?", help="Prompt text to check")
     parser.add_argument("--file", "-f", help="Read prompt from a file")
     parser.add_argument(
-        "--mode", "-m", choices=["t2v", "t2i"], default="t2v",
-        help="检查模式：t2v=文生视频（默认） t2i=文生图"
+        "--mode", "-m", choices=["t2v", "i2v", "t2i"], default="t2v",
+        help="检查模式：t2v=文生视频（默认） i2v=图生视频 t2i=文生图"
+    )
+    parser.add_argument(
+        "--json", action="store_true",
+        help="输出 JSON 格式结果，便于脚本/Agent 消费"
     )
     args = parser.parse_args()
 
@@ -370,7 +509,7 @@ def main():
         print(f"{RED}Error: empty prompt{RST}", file=sys.stderr)
         sys.exit(2)
 
-    sys.exit(lint(prompt, mode=args.mode))
+    sys.exit(lint(prompt, mode=args.mode, as_json=args.json))
 
 
 if __name__ == "__main__":

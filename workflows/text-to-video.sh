@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════
-#  KPE 文本→视频 完整流水线（Text-to-Video Pipeline）
+#  KPE 文本/分镜→视频 可执行流水线（Text/Storyboard-to-Video Pipeline）
 #
 #  用法:
-#    bash workflows/text-to-video.sh "你的故事一句话" [--duration 5] [--mode t2v]
+#    # 模式 A：单条文本 prompt 质检与交付
+#    bash workflows/text-to-video.sh "雨夜，快递员穿过湿滑的天桥..." [--mode t2v|i2v|t2i] [--duration 5] [--model kling_4_0]
+#
+#    # 模式 B：结构化分镜 JSON 全链路（分镜校验 → 模型适配计划 → 逐镜 lint）
+#    bash workflows/text-to-video.sh --storyboard examples/storyboard-example.json [--model kling_4_0]
 #
 #  流程:
-#    1. 分镜图生成   → 调用导演引擎 (skills/director-engine.skill)
-#    2. prompt 质检  → prompt_lint.py (Anti-Slop/光源/运镜/声音)
-#    3. 多模型适配   → 按目标模型转换 (adapters/)
-#    4. 首帧生成     → t2i_generate.py (可选)
-#    5. 输出交付     → 最终 prompt + 质检报告
+#    - 分镜模式: validate_storyboard.py → adapt_prompt.py → 逐镜 prompt_lint.py
+#    - 文本模式: prompt_lint.py (支持 t2v/i2v/t2i) → 可选 t2i_generate.py → 输出交付
 #
-#  前置: python3 + 项目 scripts/ 在 PATH 或同目录
+#  前置: python3 + PyYAML（见 requirements.txt）
 # ═══════════════════════════════════════════════════════════
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/scripts"
-# Windows/MSYS: bash 的 /c/... 路径要转成 C:/... 才能给 Windows Python
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     SCRIPTS_WIN="$(echo "$SCRIPTS" | sed 's|^/\([a-zA-Z]\)/|\1:/|')"
@@ -29,90 +29,140 @@ case "$(uname -s)" in
 esac
 TMPDIR="${TMPDIR:-/tmp}/kpe-pipeline-$$"
 mkdir -p "$TMPDIR"
+trap 'rm -rf "$TMPDIR"' EXIT
 
 # ─── 参数解析 ─────────────────────────────────────────────
 STORY=""
+STORYBOARD=""
 DURATION=5
 MODE="t2v"
-MODEL="kling"
+MODEL="kling_4_0"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --storyboard|-s) STORYBOARD="$2"; shift 2 ;;
     --duration) DURATION="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
     --help|-h)
-      echo "用法: bash workflows/text-to-video.sh \"故事\" [--duration 5] [--mode t2v] [--model kling]"
+      echo "用法:"
+      echo "  bash workflows/text-to-video.sh \"单条提示词\" [--mode t2v|i2v|t2i] [--duration 5] [--model kling_4_0]"
+      echo "  bash workflows/text-to-video.sh --storyboard examples/storyboard-example.json [--model kling_4_0]"
       exit 0 ;;
     *) STORY="$1"; shift ;;
   esac
 done
 
+OUT_DIR="$ROOT/workflows/outputs"
+mkdir -p "$OUT_DIR"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+# ═══════════════════════════════════════════════════════════
+#  分支 A：结构化分镜 JSON 全链路
+# ═══════════════════════════════════════════════════════════
+if [[ -n "$STORYBOARD" ]]; then
+  if [[ ! -f "$STORYBOARD" ]]; then
+    echo "❌ 错误: 找不到分镜文件: $STORYBOARD"
+    exit 1
+  fi
+
+  echo "════════════════════════════════════════════"
+  echo "  KPE 分镜→模型计划流水线"
+  echo "  分镜: $STORYBOARD"
+  echo "  目标模型: $MODEL"
+  echo "════════════════════════════════════════════"
+
+  echo ""
+  echo "▶ Step 1/3: validate_storyboard.py 分镜校验"
+  python3 "$SCRIPTS_WIN/validate_storyboard.py" "$STORYBOARD"
+
+  echo ""
+  echo "▶ Step 2/3: adapt_prompt.py 模型适配计划 ($MODEL)"
+  PLAN_PREFIX="$OUT_DIR/${STAMP}.plan"
+  python3 "$SCRIPTS_WIN/adapt_prompt.py" "$STORYBOARD" --model "$MODEL" --out "$PLAN_PREFIX"
+  echo "  已生成计划前缀: ${PLAN_PREFIX}.*.json"
+
+  echo ""
+  echo "▶ Step 3/3: 逐镜 prompt_lint.py 质检"
+  python3 - "$STORYBOARD" "$SCRIPTS_WIN/prompt_lint.py" <<'PYEOF'
+import json, subprocess, sys
+sb = json.load(open(sys.argv[1], encoding="utf-8"))
+lint_py = sys.argv[2]
+failed = 0
+for s in sb.get("shots", []):
+    sid = s.get("id", "UNKNOWN")
+    pt = s.get("prompt_text", "")
+    if not pt:
+        print(f"  ⚠️  {sid}: 无 prompt_text，跳过 lint")
+        continue
+    proc = subprocess.run(
+        [sys.executable, lint_py, "--json", pt],
+        capture_output=True, text=True
+    )
+    try:
+        res = json.loads(proc.stdout)
+        status = "✅" if res["passed"] else "❌"
+        print(f"  {status} {sid}: {res['score']}/100 (errors={res['errors']}, warnings={res['warnings']})")
+        if not res["passed"]:
+            failed += 1
+    except Exception:
+        print(f"  ⚠️  {sid}: lint 解析失败")
+if failed:
+    sys.exit(1)
+PYEOF
+
+  echo ""
+  echo "✅ 分镜流水线完成"
+  exit 0
+fi
+
+# ═══════════════════════════════════════════════════════════
+#  分支 B：单条文本 prompt 流水线
+# ═══════════════════════════════════════════════════════════
 if [[ -z "$STORY" ]]; then
-  echo "❌ 错误: 需要故事描述"
+  echo "❌ 错误: 请提供故事/提示词文本，或通过 --storyboard 传入分镜 JSON"
   exit 1
 fi
 
 echo "════════════════════════════════════════════"
 echo "  KPE 文本→视频流水线"
-echo "  故事: $STORY"
-echo "  时长: ${DURATION}s | 模式: $MODE | 模型: $MODEL"
+echo "  模式: $MODE | 时长: ${DURATION}s | 目标模型: $MODEL"
 echo "════════════════════════════════════════════"
 
-# ─── 1. prompt 质检（无论生成与否，先过 lint）────────────
 echo ""
-echo "▶ Step 1/4: prompt_lint 质检"
-if [[ -f "$SCRIPTS/prompt_lint.py" ]]; then
-  python3 "$SCRIPTS_WIN/prompt_lint.py" --mode "$MODE" "$STORY" 2>&1 | tee "$TMPDIR/lint.txt" || true
-  SCORE=$(grep -oE "[0-9]+/100" "$TMPDIR/lint.txt" | head -1 | cut -d/ -f1 || echo "0")
-  echo "  质检分: ${SCORE:-0}/100"
-  if [[ -n "$SCORE" && "$SCORE" -lt 60 ]]; then
-    echo "  ⚠️  质检分偏低(<60)，建议先按 Anti-Slop 规则改写"
-  fi
-else
-  echo "  ⚠️  prompt_lint.py 不存在，跳过质检"
+echo "▶ Step 1/3: prompt_lint 质检 (--mode $MODE)"
+python3 "$SCRIPTS_WIN/prompt_lint.py" --mode "$MODE" "$STORY" 2>&1 | tee "$TMPDIR/lint.txt" || true
+SCORE=$(python3 "$SCRIPTS_WIN/prompt_lint.py" --mode "$MODE" --json "$STORY" 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['score'])" 2>/dev/null || echo "0")
+echo "  结构化质检分: ${SCORE}/100"
+if [[ "$SCORE" -lt 60 ]]; then
+  echo "  ⚠️  质检分偏低(<60)，建议先按 09-anti-slop.md 改写后再生成"
 fi
 
-# ─── 2. 多模型适配 ───────────────────────────────────────
 echo ""
-echo "▶ Step 2/4: 模型适配 ($MODEL)"
+echo "▶ Step 2/3: 模型适配指引 ($MODEL)"
 if [[ -f "$SCRIPTS/t2i_generate.py" && "$MODE" == "t2i" ]]; then
   python3 "$SCRIPTS_WIN/t2i_generate.py" --model "$MODEL" "$STORY" 2>&1 | tee "$TMPDIR/adapt.txt"
-elif [[ "$MODE" == "t2v" ]]; then
-  echo "  T2V 模式：模型适配参考 adapters/ 目录的 yaml 规则"
-  ls "$ROOT/adapters/"*.yaml 2>/dev/null | sed 's/^/    /'
 else
-  echo "  (模式 $MODE 无需适配步骤)"
+  echo "  如需校验模型硬限制与生成请求体，请按 schemas/storyboard.schema.json 组织分镜并运行："
+  echo "    bash workflows/text-to-video.sh --storyboard examples/storyboard-example.json --model $MODEL"
 fi
 
-# ─── 3. 首帧生成（可选，t2v 需要首帧时）──────────────────
 echo ""
-echo "▶ Step 3/4: 首帧检查"
-echo "  提示: 如需首帧，用 t2i_generate.py 生成后作为 I2V 输入"
-echo "  参考: 22d-type-specials.md「为 I2V 构图」+ 23-first-last-frame.md"
-
-# ─── 4. 交付总结 ─────────────────────────────────────────
-echo ""
-echo "▶ Step 4/4: 交付"
-OUT="$ROOT/workflows/outputs/$(date +%Y%m%d-%H%M%S).prompt.txt"
-mkdir -p "$ROOT/workflows/outputs"
+echo "▶ Step 3/3: 交付输出"
+OUT="$OUT_DIR/${STAMP}.prompt.txt"
 cat > "$OUT" <<EOF
 # KPE 流水线输出
 # 生成时间: $(date '+%Y-%m-%d %H:%M:%S')
-# 模式: $MODE | 时长: ${DURATION}s | 模型: $MODEL
+# 模式: $MODE | 时长: ${DURATION}s | 目标模型: $MODEL | 质检分: ${SCORE}/100
 
-## 原始需求
+## 原始提示词
 $STORY
 
-## 质检结果
-$(cat "$TMPDIR/lint.txt" 2>/dev/null | grep -E "评分|WARN|ERROR" | head -10 || echo "无")
-
-## 使用指引
-1. 复制最终 prompt 到可灵/对应模型
-2. 首帧图用 t2i_generate.py 生成
-3. 生成后对比 retake-protocol.md 判定是否重试
+## 下一步
+1. 若质检分 < 90，按上方 WARN/ERROR 修正后再提交
+2. 多镜头项目请使用 --storyboard 跑全链路适配（validate_storyboard + adapt_prompt）
+3. 生成后按 21-retake-protocol.md 记录重拍日志并运行 scripts/retake_report.py
 EOF
 echo "  已保存: $OUT"
 echo ""
 echo "✅ 流水线完成"
-rm -rf "$TMPDIR"

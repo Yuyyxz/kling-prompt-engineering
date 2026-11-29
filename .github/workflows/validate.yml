@@ -1,4 +1,4 @@
-name: Validate Skills
+name: Validate Repository
 
 on:
   push:
@@ -16,10 +16,37 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install pyyaml
+        run: pip install -r requirements.txt
 
-      - name: Validate all skills
-        run: python scripts/validate_all.py skills/
+      - name: Validate all docs & skills
+        run: python scripts/validate_all.py
+
+      - name: Check model facts consistency
+        run: python scripts/check_model_facts.py
+
+      - name: Verify style index sync
+        run: python scripts/build_style_index.py --check
+
+      - name: Validate example storyboard
+        run: python scripts/validate_storyboard.py examples/storyboard-example.json
+
+      - name: Smoke test model adapter (all models)
+        run: python scripts/adapt_prompt.py examples/storyboard-example.json --model all > /dev/null
+
+      - name: Smoke test prompt lint (KPE vs Slop regression)
+        run: |
+          python scripts/prompt_lint.py "雨夜，快递员穿过湿滑的天桥，铁门缓缓关闭。低角度侧面跟拍，琥珀色工作灯勾出冷色轮廓。声音：雨打钢架、铁门电机嗡鸣。约束：无文字、无水印。"
+          if python scripts/prompt_lint.py "电影感氛围感拉满，8K超高清史诗感大片"; then
+            echo "Expected slop prompt to fail lint"
+            exit 1
+          fi
+
+      - name: Smoke test eval & retake scripts
+        run: |
+          python evals/score_video.py evals/video-scores.example.jsonl
+          python scripts/retake_report.py templates/retake-log.example.jsonl > /dev/null
+          python experiments/variant_eval.py experiments/variants.example.jsonl > /dev/null
+          python evals/run_evals.py --dry-run
 
       - name: Show environment (diagnostics)
         if: always()

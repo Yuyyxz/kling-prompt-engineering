@@ -16,28 +16,28 @@
 |---|---|---|
 | kling-templates.skill | archive/ | ✅ 已迁移，见 skills/kling-templates/SKILL.md |
 | kling-style-tags.skill | archive/ | ✅ 已迁移，见 skills/kling-style-tags/SKILL.md |
-| kling-storyboard.skill | 根目录 | ✅ 已迁移，见 skills/kling-storyboard/SKILL.md |
+| kling-storyboard.skill | archive/ | ✅ 已迁移，见 skills/kling-storyboard/SKILL.md |
 | kling-screenwriting.skill | archive/ | ✅ 已迁移，见 skills/kling-screenwriting/SKILL.md |
-| domain-skills.skill | 根目录 | ✅ 已迁移，见 skills/domain-skills/SKILL.md |
-| multi-episode-narrative.skill | 根目录 | ✅ 已迁移，见 skills/multi-episode-narrative/SKILL.md |
-| failure-atlas.skill | 根目录 | ✅ 已迁移，见 skills/failure-atlas/SKILL.md |
-| director-engine.skill | 根目录 | 被根 SKILL.md 替代，不再作为独立 skill 加载 |
+| domain-skills.skill | archive/ | ✅ 已迁移，见 skills/domain-skills/SKILL.md |
+| multi-episode-narrative.skill | archive/ | ✅ 已迁移，见 skills/multi-episode-narrative/SKILL.md |
+| failure-atlas.skill | archive/ | ✅ 已迁移，见 skills/failure-atlas/SKILL.md |
+| director-engine.skill | archive/ | 被根 SKILL.md 替代，不再作为独立 skill 加载 |
 | kling-director.skill | archive/ | 已废弃（deprecated），不要再用 |
-| anti-slop.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| cost-estimator.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| keyframe-generator.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| material-numbering.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| motion-director.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| multi-platform.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| multilingual-vocabulary.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| quality-scorer.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| retake-protocol.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| routing-table.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| timeline-format.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| validation-scripts.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
-| visual-pipeline.skill | 根目录 | ✅ 已迁移（第三批，2026-10-30） |
+| anti-slop.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| cost-estimator.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| keyframe-generator.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| material-numbering.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| motion-director.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| multi-platform.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| multilingual-vocabulary.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| quality-scorer.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| retake-protocol.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| routing-table.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| timeline-format.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| validation-scripts.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
+| visual-pipeline.skill | archive/ | ✅ 已迁移（第三批，2026-10-30） |
 
-根目录 .skill 共 18 个：已迁移 17 个（第一批 4 个在 skills/README 上文，第二批补完渐进加载，第三批 2026-10-30 迁完剩余 13 个），director-engine 被根 SKILL.md 替代、不独立加载。至此无待迁移项；.skill 文件保留为数据参考，各技能的完整旧版数据已复制进对应技能目录的 references/data.yaml。
+全部 legacy `.skill` 文件已统一归档至 `skills/archive/`，`skills/` 根目录仅保留 20 个标准技能目录（`*/SKILL.md` + `references/`）与本说明文档；各技能的完整旧版数据均已迁移进对应目录的 `references/data.yaml`。
 
 ## 给贡献者
 

@@ -107,6 +107,9 @@ install_scripts() {
     local scripts_dir="$install_dir/scripts"
     mkdir -p "$scripts_dir"
     local found=0
+    if [ -f "$SRC_DIR/data/anti_slop.yaml" ]; then
+        cp "$SRC_DIR/data/anti_slop.yaml" "$scripts_dir/anti_slop.yaml"
+    fi
     for f in prompt_lint.py validate_storyboard.py adapt_prompt.py build_style_index.py search_styles.py retake_report.py; do
         if [ -f "$SRC_DIR/scripts/$f" ]; then
             cp "$SRC_DIR/scripts/$f" "$scripts_dir/$f"

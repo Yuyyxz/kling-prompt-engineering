@@ -76,7 +76,7 @@ stages:
   stage_1:
     name: "分镜图生成"
     description: "从文本生成分镜图"
-    skill_ref: "skills/keyframe-generator.skill"
+    skill_ref: "skills/keyframe-generator/SKILL.md"
     input: "{{user_topic}}"
     output: "keyframes_json"
     validation: "Must be valid JSON array"
@@ -86,7 +86,7 @@ stages:
       - step: 1
         name: "导演五问"
         description: "回答导演五问，确定场景意图"
-        skill_ref: "skills/director-engine.skill"
+        skill_ref: "SKILL.md"
         output: "director_answers"
       
       - step: 2
@@ -125,7 +125,7 @@ stages:
   stage_2:
     name: "图生视频"
     description: "从分镜图生成视频"
-    skill_ref: "skills/motion-director.skill"
+    skill_ref: "skills/motion-director/SKILL.md"
     input: "confirmed_keyframes"
     output: "video_draft"
     validation: "Must be valid video file"

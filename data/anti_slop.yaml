@@ -1,0 +1,85 @@
+# Anti-Slop 单一数据源（Single Source of Truth）
+#
+# 由 scripts/prompt_lint.py 和 scripts/validate_all.py 共同读取。
+# 修改禁用词或替换建议时只改本文件，避免两处脚本与文档口径分叉。
+#
+# 字段说明：
+# - prompt_lint: 供 prompt_lint.py 逐词扫描（英文单词走词边界匹配，含空格短语及 CJK 词走子串匹配）
+# - doc_audit_extra: 额外供 validate_all.py 在文档正文非教学语境下检查的中文/英文空话词
+
+version: "1.0.0"
+source: "09-anti-slop.md & references/anti_slop_lexicon.md"
+
+prompt_lint:
+  # 英文空话词
+  cinematic: "具体景别 + 镜头运动 + 光线 + 色调 (specific shot size + movement + light + tone)"
+  beautiful: "色彩、质感、构图、材质、光线行为 (color, texture, composition, material, light behavior)"
+  stunning: "可见的对比、揭示、运动或细节 (visible contrast, reveal, motion or detail)"
+  breathtaking: "可见的对比、揭示、运动或细节 (visible contrast, reveal, motion or detail)"
+  epic: "物理规模、风险、人群大小、镜头距离 (physical scale, risk, crowd size, lens distance)"
+  amazing: "删除；用一个可观察细节替代 (delete; replace with one observable detail)"
+  gorgeous: "色彩、质感、构图、材质 (color, texture, composition, material)"
+  masterpiece: "删除；质量不是请求 (delete; quality is not a request)"
+  4k: "删除；分辨率是渲染设置 (delete; resolution is a render setting)"
+  8k: "删除；分辨率是渲染设置 (delete; resolution is a render setting)"
+  ultra detailed: "命名的两个重要细节 (name two important details)"
+  ultra realistic: "材质行为、皮肤质感、镜头伪影、自然运动 (material behavior, skin texture, lens artifacts)"
+  hyper realistic: "材质行为、皮肤质感、镜头伪影、自然运动 (material behavior, skin texture, lens artifacts)"
+  premium: "产品光线设置、干净背景、受控镜头 (product lighting, clean background, controlled lens)"
+  luxurious: "材质描述：磨砂、金属光泽、织物纹理 (material: matte, metallic sheen, fabric weave)"
+  moody: "光线来源 + 色温 + 声音环境 (light source + color temp + sound environment)"
+  atmospheric: "光线来源 + 色温 + 声音环境 (light source + color temp + sound environment)"
+  jaw-dropping: "观众记住的那一帧，描述出来 (describe the one frame the audience remembers)"
+  mind-blowing: "观众记住的那一帧，描述出来 (describe the one frame the audience remembers)"
+  incredible: "删除；用一个可观察细节替代 (delete; replace with one observable detail)"
+  awesome: "删除；用一个可观察细节替代 (delete; replace with one observable detail)"
+  perfect: "删除；描述具体的物理状态 (delete; describe a specific physical state)"
+  flawless: "删除；描述具体的物理状态 (delete; describe a specific physical state)"
+
+  # 中文空话词
+  氛围感: "光源 + 色温 + 声音环境 (light source + color temp + sound environment)"
+  电影感: "具体景别 + 镜头运动 + 光线 + 色调 (specific shot size + movement + light + tone)"
+  高级感: "材质、留白、受控光线 (material, negative space, controlled light)"
+  大片感: "物理规模 + 镜头距离 + 场景尺度 (physical scale, camera distance, set scale)"
+  史诗感: "物理规模、风险、镜头距离 (physical scale, risk, camera distance)"
+  宿命感: "具体的因果画面：人物动作 + 环境征兆 (concrete cause-effect image)"
+  破碎感: "具体的脆弱状态：裂纹、颤抖、失衡姿态 (concrete fragile state)"
+  松弛感: "具体的身体状态：呼吸、姿势、环境声 (concrete body state)"
+  唯美: "色彩、光线行为、构图、材质 (color, light behavior, composition, material)"
+  震撼: "观众记住的那一帧，描述出来 (describe the one frame the audience remembers)"
+  绝美: "删除；用一个可观察细节替代 (delete; replace with one observable detail)"
+  拉满: "删除；程度词不产生画面 (delete; intensifiers make no image)"
+  神级: "删除；写明具体技法，如运镜方式 (delete; name the actual technique)"
+  超高清: "删除；分辨率是渲染设置 (delete; resolution is a render setting)"
+  绝绝子: "删除；用一个可观察细节替代 (delete; replace with one observable detail)"
+  yyds: "删除 (delete)"
+  封神: "删除；质量不是请求 (delete; quality is not a request)"
+
+# validate_all.py 文档扫描使用的核心词表（避免在文档说明性文字里误报常见英文词如 perfect/beautiful）
+doc_audit_words:
+  - 电影感
+  - 史诗感
+  - 高级感
+  - 氛围感
+  - 震撼
+  - 唯美
+  - 超写实
+  - 戏剧性
+  - 魔幻感
+  - 专业感
+  - 视觉冲击力
+  - 令人窒息的
+  - 华丽的
+  - 迷人的
+  - 美感
+  - 大片感
+  - 宿命感
+  - 破碎感
+  - 松弛感
+  - 绝美
+  - 绝绝子
+  - 封神
+  - cinematic
+  - epic feel
+  - epic sense
+  - aesthetic feel

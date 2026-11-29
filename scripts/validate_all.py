@@ -8,7 +8,7 @@
   python scripts/validate_all.py --md-only     # 只验证 .md
   python scripts/validate_all.py path/to/file  # 验证单个文件
 
-只依赖 Python 标准库，不装第三方包。
+依赖 Python 标准库 + PyYAML（见 requirements.txt）。Anti-Slop 词表单一数据源：data/anti_slop.yaml。
 """
 
 import sys
@@ -20,16 +20,30 @@ import yaml
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 
-# ─── Anti-Slop 词表 ───
-# 这些词出现在 09-anti-slop.md 的替换表里。作为正向风格词使用时 flagged。
-SLOP_WORDS = [
-    # 中文
+# ─── Anti-Slop 词表（从 data/anti_slop.yaml 单一数据源加载） ───
+_DEFAULT_SLOP_WORDS = [
     '电影感', '史诗感', '高级感', '氛围感', '震撼', '唯美',
     '超写实', '戏剧性', '魔幻感', '专业感', '视觉冲击力',
     '令人窒息的', '华丽的', '迷人的', '美感',
-    # 英文（prompt 里常见）
     'cinematic', 'epic feel', 'epic sense', 'aesthetic feel',
 ]
+
+
+def _load_slop_words():
+    ssot = os.path.join(PROJECT_ROOT, 'data', 'anti_slop.yaml')
+    if os.path.exists(ssot):
+        try:
+            with open(ssot, 'r', encoding='utf-8') as f:
+                data = yaml.safe_load(f) or {}
+            words = data.get('doc_audit_words')
+            if isinstance(words, list) and words:
+                return [str(w) for w in words]
+        except Exception:
+            pass
+    return list(_DEFAULT_SLOP_WORDS)
+
+
+SLOP_WORDS = _load_slop_words()
 
 # ═══════════════════════════════════════════════════════════
 #  通用检查
